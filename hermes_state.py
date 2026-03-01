@@ -488,6 +488,62 @@ class SessionDB:
         self._conn.commit()
         return True
 
+    # =========================================================================
+    # Planning sessions
+    # =========================================================================
+
+    def _ensure_planning_table(self):
+        """Create the planning_sessions table if it doesn't exist."""
+        self._conn.execute("""
+            CREATE TABLE IF NOT EXISTS planning_sessions (
+                session_id TEXT PRIMARY KEY,
+                channel_id TEXT NOT NULL,
+                phase TEXT NOT NULL,
+                data TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            )
+        """)
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_planning_channel ON planning_sessions(channel_id)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_planning_phase ON planning_sessions(phase)"
+        )
+        self._conn.commit()
+
+    def save_planning_session(self, session_id: str, data: Dict[str, Any]) -> None:
+        """Save or update a planning session."""
+        self._ensure_planning_table()
+        self._conn.execute(
+            """INSERT OR REPLACE INTO planning_sessions
+               (session_id, channel_id, phase, data, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                session_id,
+                data.get("channel_id", ""),
+                data.get("phase", "idle"),
+                json.dumps(data),
+                data.get("created_at", time.time()),
+                data.get("updated_at", time.time()),
+            ),
+        )
+        self._conn.commit()
+
+    def load_active_planning_sessions(self) -> List[Dict[str, Any]]:
+        """Load all non-terminal planning sessions."""
+        self._ensure_planning_table()
+        cursor = self._conn.execute(
+            "SELECT data FROM planning_sessions WHERE phase NOT IN ('finalized', 'cancelled')"
+        )
+        results = []
+        for row in cursor.fetchall():
+            try:
+                results.append(json.loads(row[0] if isinstance(row, tuple) else row["data"]))
+            except (json.JSONDecodeError, TypeError):
+                pass
+        return results
+
     def prune_sessions(self, older_than_days: int = 90, source: str = None) -> int:
         """
         Delete sessions older than N days. Returns count of deleted sessions.

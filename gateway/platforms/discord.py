@@ -421,6 +421,19 @@ class DiscordAdapter(BasePlatformAdapter):
         # Discord markdown is fairly standard, no special escaping needed
         return content
     
+    def register_planning_commands(self, planning_router):
+        """Register /plan slash commands using the planning system.
+
+        Called by GatewayRunner after the planning router is initialized.
+        """
+        if not self._client:
+            return
+        try:
+            from planning.commands import register_planning_commands
+            register_planning_commands(self._client.tree, self, planning_router)
+        except Exception as e:
+            logger.debug("Failed to register planning commands: %s", e)
+
     def _register_slash_commands(self) -> None:
         """Register Discord slash commands on the command tree."""
         if not self._client:

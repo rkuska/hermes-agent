@@ -193,6 +193,12 @@ TOOLSETS = {
         "tools": ["query_user_context"],
         "includes": []
     },
+
+    "planning": {
+        "description": "Collaborative planning tools for multi-user plan synthesis",
+        "tools": ["get_participant_info", "request_clarification"],
+        "includes": []
+    },
     
     
     # Scenario-specific toolsets

@@ -132,9 +132,20 @@ DEFAULT_CONFIG = {
     # (apiKey, workspace, peerName, sessions, enabled) comes from the global config.
     "honcho": {},
 
+    # Collaborative planning settings (PlanBot)
+    "planning": {
+        "max_revisions": 3,
+        "collection_timeout": 0,
+        "auto_join": True,
+        "dm_task_summaries": True,
+        "post_full_plan": True,
+        "synthesis_model": None,
+        "max_concurrent_sessions": 5,
+    },
+
     # Permanently allowed dangerous command patterns (added via "always" approval)
     "command_allowlist": [],
-    
+
     # Config schema version - bump this when adding new required fields
     "_config_version": 4,
 }

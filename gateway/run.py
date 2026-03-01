@@ -196,10 +196,25 @@ class GatewayRunner:
         # DM pairing store for code-based user authorization
         from gateway.pairing import PairingStore
         self.pairing_store = PairingStore()
-        
+
         # Event hook system
         from gateway.hooks import HookRegistry
         self.hooks = HookRegistry()
+
+        # Collaborative planning system
+        self._planning_router = None
+        self._planning_engine = None
+        self._planning_session_mgr = None
+        try:
+            from planning.session import PlanningSessionManager
+            from planning.engine import PlanningEngine
+            from planning.router import PlanningRouter
+            self._planning_session_mgr = PlanningSessionManager(session_db=self._session_db)
+            self._planning_engine = PlanningEngine(self._planning_session_mgr)
+            self._planning_router = PlanningRouter(self._planning_session_mgr, self._planning_engine)
+            logger.info("Planning system initialized")
+        except Exception as e:
+            logger.debug("Planning system not available: %s", e)
     
     def _flush_memories_before_reset(self, old_entry):
         """Prompt the agent to save memories/skills before an auto-reset.
@@ -416,7 +431,17 @@ class GatewayRunner:
         
         # Update delivery router with adapters
         self.delivery_router.adapters = self.adapters
-        
+
+        # Register planning slash commands on Discord adapters
+        if self._planning_router:
+            discord_adapter = self.adapters.get(Platform.DISCORD)
+            if discord_adapter and hasattr(discord_adapter, "register_planning_commands"):
+                try:
+                    discord_adapter.register_planning_commands(self._planning_router)
+                    logger.info("Planning slash commands registered on Discord")
+                except Exception as e:
+                    logger.debug("Planning command registration failed: %s", e)
+
         self._running = True
         
         # Emit gateway:startup hook
@@ -630,7 +655,7 @@ class GatewayRunner:
         # Emit command:* hook for any recognized slash command
         _known_commands = {"new", "reset", "help", "status", "stop", "model",
                           "personality", "retry", "undo", "sethome", "set-home",
-                          "compress", "usage"}
+                          "compress", "usage", "plan"}
         if command and command in _known_commands:
             await self.hooks.emit(f"command:{command}", {
                 "platform": source.platform.value if source.platform else "",
@@ -671,7 +696,50 @@ class GatewayRunner:
 
         if command == "usage":
             return await self._handle_usage_command(event)
-        
+
+        # Planning system: intercept /plan commands and active session messages
+        if self._planning_router and source.platform == Platform.DISCORD:
+            message_text_for_plan = event.text or ""
+            if self._planning_router.should_intercept(
+                message_text_for_plan, source.chat_id, source.user_id, source.user_name or ""
+            ):
+                adapter = self.adapters.get(source.platform)
+
+                async def _plan_send(text: str):
+                    if adapter:
+                        await adapter.send(source.chat_id, text)
+
+                async def _plan_dm(user_id: str, text: str):
+                    if adapter and hasattr(adapter, '_client') and adapter._client:
+                        try:
+                            user = await adapter._client.fetch_user(int(user_id))
+                            if user:
+                                await user.send(text)
+                        except Exception as e:
+                            logger.warning("Planning DM to %s failed: %s", user_id, e)
+
+                async def _plan_run_agent(message: str) -> str:
+                    result = await self._run_agent(
+                        message=message,
+                        context_prompt="",
+                        history=[],
+                        source=source,
+                        session_id=f"planning-{source.chat_id}",
+                        session_key=f"planning:{source.chat_id}",
+                    )
+                    return result.get("final_response", "")
+
+                plan_response = await self._planning_router.handle(
+                    text=message_text_for_plan,
+                    channel_id=source.chat_id,
+                    user_id=source.user_id,
+                    user_name=source.user_name or "",
+                    run_agent_fn=_plan_run_agent,
+                    send_fn=_plan_send,
+                    send_dm_fn=_plan_dm,
+                )
+                return plan_response
+
         # Skill slash commands: /skill-name loads the skill and sends to agent
         if command:
             try:
@@ -1072,6 +1140,7 @@ class GatewayRunner:
             "`/sethome` — Set this chat as the home channel",
             "`/compress` — Compress conversation context",
             "`/usage` — Show token usage for this session",
+            "`/plan <cmd>` — Collaborative planning (`/plan help` for details)",
             "`/help` — Show this message",
         ]
         try:
